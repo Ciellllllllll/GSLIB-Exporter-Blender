@@ -1,0 +1,17 @@
+schema_version = "1.0.0"
+
+id = "gslib_exporter"
+version = "1.0.0"
+name = "GSLIB Exporter"
+tagline = "Export visible meshes to GSLIB static mesh files"
+maintainer = "Ciel"
+type = "add-on"
+
+blender_version_min = "5.0.0"
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+[permissions]
+files = "書き出したメッシュとテクスチャを保存する"
