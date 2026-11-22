@@ -1,9 +1,12 @@
 """書き出しの手順と外側（Blender・ファイル）をつなぐデータの定義。
 
 application の手順は domain だけに依存する。メッシュの書き込み（write_mesh）、
-テクスチャの書き込み（write_textures）、古いファイルの検出（exists）、画像の
-ピクセルの読み取り（read_pixels）は、blender 層が infrastructure と合わせて
-実装して渡す（blender/operators.py の Writers）。
+オクツリーの書き込み（write_octree）、スケルトンの書き込み（write_skeleton）、
+アニメーションの書き込み（write_animation）、.ind の書き込み（write_indirect）、
+補助ライトの一覧の書き込み（write_aux_lights）、テクスチャの書き込み
+（write_textures）、古いファイルの検出（exists）、画像のピクセルの読み取り
+（read_pixels）は、blender 層が infrastructure と合わせて実装して渡す
+（blender/operators.py の Writers）。
 - SceneData は blender/scene_reader.py が作る。頂点・三角形・マテリアルの元データを持つ。
 """
 
@@ -53,3 +56,7 @@ class ExportOutcome:
     mesh_path: str
     texture_paths: list
     warnings: list
+    skeleton_path: str = None     # スキンメッシュの書き出しで .sklb/.skl を書いたとき
+    animation_path: str = None    # スキンメッシュの書き出しで .anmb/.anm を書いたとき
+    octree_path: str = None       # オクツリーの書き出しで .oct を書いたとき
+    indirect_path: str = None     # インダイレクトの書き出しで .ind を書いたとき

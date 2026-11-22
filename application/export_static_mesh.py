@@ -1,9 +1,14 @@
-"""表示中のメッシュを GSLIB 静的メッシュとして書き出す手順。
+"""表示中のメッシュを GSLIB メッシュ（静的・スキン両方）として書き出す手順。
 
 シーンの読み取り（blender 層）が済んだ SceneData を受け取り、
 マテリアルの統合 → 面グループの並べ替え → 検証 → メッシュとテクスチャの
 書き出しを行う。domain だけに依存し、ファイルへの書き込みと画像の読み込みは
 blender 層が用意する入口（writers）を通して受け取る。
+
+マテリアルとテクスチャの計画づくり（build_material_plan）、面グループの組み立て
+（build_geometry）、テクスチャのピクセルの読み取り（collect_pixels）、古いファイルの
+検出（check_stale_files）は、オクツリー・インダイレクト・スキンメッシュの
+書き出しでも使う共通の手順なので公開している。
 """
 
 import os
@@ -27,21 +32,30 @@ class ExportPlan:
 
     static_mesh: mesh.StaticMesh
     texture_requests: list
-    warnings: list
 
 
-def run(scene_data, filepath, texture_format, binary, writers):
-    """SceneData を書き出す。戻り値は ExportOutcome。"""
-    plan = _build_plan(scene_data, texture_format)
+@dataclass
+class MaterialPlan:
+    """マテリアルとテクスチャの計画（静的メッシュと描画用オクツリーで共通）。"""
+
+    materials: list
+    categories: list
+    material_nos: dict
+    texture_requests: list
+
+
+def run(scene_data, filepath, texture_format, binary, writers, skinned=False):
+    """SceneData を書き出す。戻り値は ExportOutcome。スキンメッシュは skinned=True。"""
+    plan = _build_plan(scene_data, texture_format, skinned)
 
     extension = "mshb" if binary else "msh"
     mesh_path = os.path.splitext(filepath)[0] + "." + extension
-    warnings = list(scene_data.warnings) + list(plan.warnings)
-    warnings.extend(_check_stale_files(mesh_path, plan, texture_format, writers))
+    warnings = list(scene_data.warnings)
+    warnings.extend(check_stale_files(mesh_path, plan.texture_requests, texture_format, writers))
 
     writers.write_mesh(mesh_path, plan.static_mesh, binary)
 
-    requests, pixel_warnings = _collect_pixels(plan.texture_requests, writers.read_pixels)
+    requests, pixel_warnings = collect_pixels(plan.texture_requests, writers.read_pixels)
     warnings.extend(pixel_warnings)
 
     texture_paths = []
@@ -51,54 +65,66 @@ def run(scene_data, filepath, texture_format, binary, writers):
     return ExportOutcome(mesh_path=mesh_path, texture_paths=texture_paths, warnings=warnings)
 
 
-def _build_plan(scene_data, texture_format):
+def _build_plan(scene_data, texture_format, skinned=False):
     """メッシュとテクスチャの計画を組み立てる。"""
-    warnings = []
+    shared = build_material_plan(scene_data.materials, [scene_data.triangles], texture_format)
+
+    groups, indices = build_geometry(scene_data.triangles, shared.material_nos, shared.categories)
+
+    built_mesh = mesh.StaticMesh(shared.materials, groups, indices,
+                                 list(scene_data.vertices), scene_data.num_tex_coords, skinned=skinned)
+    mesh.validate(built_mesh)
+
+    return ExportPlan(static_mesh=built_mesh, texture_requests=shared.texture_requests)
+
+
+def build_material_plan(materials, triangle_lists, texture_format):
+    """マテリアルの統合とテクスチャの計画を作る（三角形の並べ替えの前まで）。
+
+    triangle_lists は (頂点番号, 頂点番号, 頂点番号, マテリアルのキー) の並びの
+    リストで、マテリアルはこの順で出現順をつける。静的メッシュは 1 つの並び、
+    インダイレクトは形状ごとの並びを渡す。
+    """
     extension = "dds" if texture_format == "DDS" else "png"
 
     # マテリアルの元データを三角形への出現順に並べる
-    draft_keys = _draft_order(scene_data)
+    draft_keys = _draft_order(materials, triangle_lists)
 
     # 書き出すテクスチャの内容（用途と元画像と合成値の組）を出現順に集め、
     # 内容ごとに GSLIB に書ける出力名を割り当てる
-    contents = _collect_contents(scene_data, draft_keys)
+    contents = _collect_contents(materials, draft_keys)
     output_names = naming.assign_unique_output_names(
         [_primary_image_of(content) for content in contents], extension)
     name_of_content = dict(zip(contents, output_names))
 
-    materials, categories, material_nos = _build_materials(scene_data, draft_keys, name_of_content)
-    groups, indices = _build_geometry(scene_data, material_nos)
-    groups, indices = merge_and_sort(groups, indices, categories)
-
-    built_mesh = mesh.StaticMesh(materials, groups, indices,
-                                 list(scene_data.vertices), scene_data.num_tex_coords)
-    mesh.validate(built_mesh)
-
+    built_materials, categories, material_nos = _build_materials(materials, draft_keys, name_of_content)
     texture_requests = _texture_plan(contents, output_names)
-    return ExportPlan(static_mesh=built_mesh, texture_requests=texture_requests, warnings=warnings)
+    return MaterialPlan(built_materials, categories, material_nos, texture_requests)
 
 
-def _draft_order(scene_data):
+def _draft_order(materials, triangle_lists):
     """三角形に使われているマテリアルを、最初に現れた順に返す。"""
     keys = []
     seen = set()
-    for first, second, third, material_key in scene_data.triangles:
-        if material_key not in seen:
-            seen.add(material_key)
-            keys.append(material_key)
-        if material_key not in scene_data.materials:
-            raise ExportError(f"マテリアル {material_key} の元データがありません")
+    for triangle_list in triangle_lists:
+        for triangle in triangle_list:
+            material_key = triangle[3]
+            if material_key not in seen:
+                seen.add(material_key)
+                keys.append(material_key)
+            if material_key not in materials:
+                raise ExportError(f"マテリアル {material_key} の元データがありません")
     if not keys:
         raise ExportError("三角形が 1 つもありません")
     return keys
 
 
-def _collect_contents(scene_data, draft_keys):
+def _collect_contents(materials, draft_keys):
     """書き出すテクスチャの内容を、用途と元画像と合成値の組で重複なく集める。"""
     contents = []
     seen = set()
     for draft_key in draft_keys:
-        for content in _content_keys_of(scene_data.materials[draft_key]):
+        for content in _content_keys_of(materials[draft_key]):
             if content not in seen:
                 seen.add(content)
                 contents.append(content)
@@ -150,23 +176,23 @@ def _primary_image_of(content):
     return content[1]
 
 
-def _build_materials(scene_data, draft_keys, name_of_content):
+def _build_materials(materials, draft_keys, name_of_content):
     """元データから GSLIB マテリアルを組み立て、内容が同じものを統合する。"""
-    materials = []
+    built_materials = []
     categories = []
     material_nos = {}
     index_of_content = {}
     for draft_key in draft_keys:
-        draft = scene_data.materials[draft_key]
+        draft = materials[draft_key]
         entry = _build_material(draft, name_of_content)
         category = _category_of(draft)
         content_key = (entry.key(), category)
         if content_key not in index_of_content:
-            index_of_content[content_key] = len(materials)
-            materials.append(entry)
+            index_of_content[content_key] = len(built_materials)
+            built_materials.append(entry)
             categories.append(category)
         material_nos[draft_key] = index_of_content[content_key]
-    return materials, categories, material_nos
+    return built_materials, categories, material_nos
 
 
 def _build_material(draft, name_of_content):
@@ -209,11 +235,15 @@ def _category_of(draft):
     return CATEGORY_OPAQUE
 
 
-def _build_geometry(scene_data, material_nos):
-    """三角形からインデックスと面グループを作る（同じマテリアルの連続をまとめる）。"""
-    indices = []
+def build_geometry(triangles, material_nos, categories):
+    """三角形からインデックスと面グループを作り、描画順に並べ替える。
+
+    同じマテリアルの連続を 1 つの面グループにまとめ、並べ替えの後で離れて現れた
+    同じマテリアルも結合する（結合しないと、描画命令が同じマテリアルで分断される）。
+    """
     groups = []
-    for first, second, third, material_key in scene_data.triangles:
+    indices = []
+    for first, second, third, material_key in triangles:
         material_no = material_nos[material_key]
         start = len(indices)
         indices.extend((first, second, third))
@@ -221,7 +251,7 @@ def _build_geometry(scene_data, material_nos):
             groups[-1].num_indices += 3
         else:
             groups.append(mesh.FaceGroup(material_no, start, 3))
-    return groups, indices
+    return merge_and_sort(groups, indices, categories)
 
 
 def _texture_plan(contents, output_names):
@@ -244,7 +274,7 @@ def _texture_plan(contents, output_names):
     return texture_requests
 
 
-def _collect_pixels(texture_requests, read_pixels):
+def collect_pixels(texture_requests, read_pixels):
     """計画の元画像名からピクセルを集め、書き出し要求を作る。"""
     requests = []
     warnings = []
@@ -305,7 +335,7 @@ def _load_optional(image_name, read_pixels, warnings):
     return loaded
 
 
-def _check_stale_files(mesh_path, plan, texture_format, writers):
+def check_stale_files(mesh_path, texture_requests, texture_format, writers):
     """GSLIB が優先して読み込む古いファイルを検出して知らせる（削除はしない）。"""
     warnings = []
     base = os.path.splitext(mesh_path)[0]
@@ -313,7 +343,7 @@ def _check_stale_files(mesh_path, plan, texture_format, writers):
         warnings.append("同じ名前の古い .mshb があるため、そちらが優先して読み込まれます")
     if texture_format == "PNG":
         directory = os.path.dirname(mesh_path)
-        for entry in plan.texture_requests:
+        for entry in texture_requests:
             stem = os.path.join(directory, os.path.splitext(entry.file_name)[0])
             for old_extension in (".dds", ".bmp"):
                 if writers.exists(stem + old_extension):

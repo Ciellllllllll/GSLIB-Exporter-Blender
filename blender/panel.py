@@ -14,6 +14,9 @@ class GSLIB_PT_export(bpy.types.Panel):
     def draw(self, context):
         settings = context.scene.gslib_exporter
         column = self.layout.column()
-        column.prop(settings, "texture_format")
-        column.prop(settings, "use_binary")
-        column.operator("gslib_exporter.export_static_mesh", icon="EXPORT")
+        column.prop(settings, "export_kind")
+        if settings.export_kind not in ("COLLISION", "AUX_LIGHT"):
+            column.prop(settings, "texture_format")
+        if settings.export_kind != "AUX_LIGHT":
+            column.prop(settings, "use_binary")
+        column.operator("gslib_exporter.export", icon="EXPORT")

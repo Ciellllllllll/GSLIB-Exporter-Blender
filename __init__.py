@@ -6,7 +6,7 @@ from .blender import operators, panel, properties
 
 _CLASSES = (
     properties.GSLIB_PG_export_settings,
-    operators.GSLIB_OT_export_static_mesh,
+    operators.GSLIB_OT_export,
     panel.GSLIB_PT_export,
 )
 

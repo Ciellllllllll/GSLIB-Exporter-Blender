@@ -1,6 +1,7 @@
 """メッシュ 1 つ分を GSLIB 形式のテキスト(.msh)とバイナリ(.mshb)に書き出す。
 
-並びの規則は 1 か所（_header と、書き出し手順の並び）で守り、テキストと
+静的メッシュとスキンメッシュ（skinned=True でウェイトとボーン番号を足す）を
+書く。並びの規則は 1 か所（_header と、書き出し手順の並び）で守り、テキストと
 バイナリで書き出し関数を並べる。両者が同じ内容になることは読み戻しテストで
 確かめる。書く前に domain の検証を通す。
 """
@@ -19,12 +20,12 @@ def _header(static_mesh):
         0,                          # MeshInfo（16 進）
         7,                          # numFormat（読み飛ばされる値。7 を書く）
         1,                          # bPoints
-        3,                          # numNormals（法線＋接線＋従法線）
+        static_mesh.num_normals,    # numNormals（0=位置だけ、3=法線＋接線＋従法線）
         0,                          # bDiffuseColors（頂点カラーは出さない）
         0,                          # bSpecularColors
         static_mesh.num_tex_coords,  # numTexCoords
-        0,                          # numWeights（静的メッシュにウェイトは無い）
-        0,                          # bBoneIndices
+        3 if static_mesh.skinned else 0,  # numWeights（4 本目は GSLIB が 1-合計 で求める）
+        1 if static_mesh.skinned else 0,  # bBoneIndices
         len(static_mesh.materials),  # numMaterials
         len(static_mesh.face_groups),  # numFaceGroups
         static_mesh.num_indices,    # numIndices
@@ -48,7 +49,7 @@ def write_mesh(path, static_mesh, binary):
 def write_text(path, static_mesh):
     """テキスト形式(.msh)で書く。"""
     mesh.validate(static_mesh)
-    _prepare_directory(path)
+    prepare_directory(path)
     with open(path, "w", encoding="ascii", newline="\n") as stream:
         text_file = TextFile(stream)
         header = _header(static_mesh)
@@ -103,10 +104,15 @@ def _write_material_text(text_file, entry):
 
 def _attribute_sequence(static_mesh):
     """書き出す頂点属性の並び（テキスト・バイナリ共通）。"""
-    attributes = ["point", "normal"]
+    attributes = ["point"]
+    if static_mesh.num_normals == 3:
+        attributes.append("normal")
     for i in range(static_mesh.num_tex_coords):
         attributes.append("uv0" if i == 0 else "uv1")
-    attributes.extend(("tangent", "binormal"))
+    if static_mesh.skinned:
+        attributes.extend(("weights", "bone_indices"))
+    if static_mesh.num_normals == 3:
+        attributes.extend(("tangent", "binormal"))
     return attributes
 
 
@@ -126,22 +132,56 @@ def _attribute_comment_of(attribute):
         return "VertexNormal"
     if attribute.startswith("uv"):
         return f"VertexTextureCoord{attribute[2]}"
+    if attribute == "weights":
+        return "VertexWeights"
+    if attribute == "bone_indices":
+        return "VertexBoneIndices"
     if attribute == "tangent":
         return "VertexTangent"
     return "VertexBinormal"
 
 
 def _write_vertex_column_text(text_file, static_mesh, attribute):
-    """頂点属性 1 つ分を、1 頂点 1 行で書く。"""
+    """頂点属性 1 つ分を書く（ウェイトは列ごとの並び、ほかは 1 頂点 1 行）。"""
+    if attribute == "weights":
+        _write_weights_column_text(text_file, static_mesh)
+        return
+    if attribute == "bone_indices":
+        _write_bone_indices_column_text(text_file, static_mesh)
+        return
     start, end = mesh.VERTEX_LAYOUT[attribute]
     for vertex in static_mesh.vertices:
         text_file.words([format_float(value) for value in vertex[start:end]])
 
 
+def _write_weights_column_text(text_file, static_mesh):
+    """ウェイトを全頂点の 1 本目 → 2 本目 → 3 本目の順に書く（GSmesh.c の読み取り順）。"""
+    start = mesh.VERTEX_LAYOUT["weights"][0]
+    for weight_no in range(3):
+        values = [vertex[start + weight_no] for vertex in static_mesh.vertices]
+        for chunk in range(0, len(values), 3):
+            text_file.words([format_float(value) for value in values[chunk:chunk + 3]])
+
+
+def _write_bone_indices_column_text(text_file, static_mesh):
+    """ボーン番号を詰めた 32 ビットを 1 頂点 1 語の 16 進で書く。"""
+    for vertex in static_mesh.vertices:
+        text_file.word(format_hex(_packed_bone_indices(vertex)))
+
+
+def _packed_bone_indices(vertex):
+    """4 個の 8 ビットのボーン番号を b0 | b1<<8 | b2<<16 | b3<<24 に詰める。"""
+    start, end = mesh.VERTEX_LAYOUT["bone_indices"]
+    packed = 0
+    for offset, value in enumerate(vertex[start:end]):
+        packed |= (value & 0xFF) << (offset * 8)
+    return packed
+
+
 def write_binary(path, static_mesh):
     """バイナリ形式(.mshb)で書く。"""
     mesh.validate(static_mesh)
-    _prepare_directory(path)
+    prepare_directory(path)
     with open(path, "wb") as stream:
         binary_file = BinaryFile(stream)
         header = _header(static_mesh)
@@ -188,14 +228,29 @@ def _write_attributes_binary(binary_file, static_mesh):
 
 
 def _write_vertex_column_binary(binary_file, static_mesh, attribute):
-    """頂点属性 1 つ分をバイナリで書く。"""
+    """頂点属性 1 つ分をバイナリで書く（ウェイトは列ごとの並び）。"""
+    if attribute == "weights":
+        _write_weights_column_binary(binary_file, static_mesh)
+        return
+    if attribute == "bone_indices":
+        for vertex in static_mesh.vertices:
+            binary_file.uint(_packed_bone_indices(vertex))
+        return
     start, end = mesh.VERTEX_LAYOUT[attribute]
     for vertex in static_mesh.vertices:
         for value in vertex[start:end]:
             binary_file.float(value)
 
 
-def _prepare_directory(path):
+def _write_weights_column_binary(binary_file, static_mesh):
+    """ウェイトを全頂点の 1 本目 → 2 本目 → 3 本目の順にバイナリで書く。"""
+    start = mesh.VERTEX_LAYOUT["weights"][0]
+    for weight_no in range(3):
+        for vertex in static_mesh.vertices:
+            binary_file.float(vertex[start + weight_no])
+
+
+def prepare_directory(path):
     """出力先のフォルダが無ければ作る。"""
     directory = os.path.dirname(path)
     if directory:

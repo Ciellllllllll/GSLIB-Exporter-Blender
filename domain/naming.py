@@ -1,18 +1,25 @@
-"""書き出すテクスチャのファイル名を GSLIB の読み込み規則に合わせて正規化する。
+"""書き出す名前（テクスチャ、ボーン、メッシュのファイル名）を GSLIB の読み込み規則に合わせる。
 
 テキスト形式では名前が 1 語として読まれ（区切り文字は空白・改行・タブ・カンマ、
-行頭の # はコメント）、1 語は 255 バイトまで。バイナリ形式では 128 バイト固定長
-（終端の 0 込み）なので、名前は 127 バイトまで。どちらの形式でも読めるように、
-出力名は ASCII・区切り文字なし・# 始まり禁止・127 バイト以内に揃える。
+行頭の # はコメント）、1 語は 255 バイトまで。バイナリ形式ではテクスチャ名が
+128 バイト固定長（終端の 0 込み）なので、名前は 127 バイトまで。どちらの形式
+でも読めるように、出力名は ASCII・区切り文字なし・# 始まり禁止に揃える。
+ボーン名も同じ規則で正規化する（domain/skeleton.py）。
 """
 
 import os
 
 MAX_NAME_BYTES = 127
 
+# メッシュのファイル名（.oct と .ind に書く 1 語）の上限
+MAX_FILE_NAME_BYTES = 255
+
 # 名前に含められない文字。区切り文字（空白・タブ・カンマ・改行）と
 # ファイルシステムで扱いにくい記号。# は行頭だけ禁止なので置換対象に入れない
 _FORBIDDEN_CHARS = " \t,\n\r/\\:*?\"<>|"
+
+# メッシュのファイル名に含められない区切り文字（gfile.c DELIMITER）
+_FILE_NAME_DELIMITERS = " \n\r\t,"
 
 # 元の名前から取り除く画像の拡張子（自分で付け直すので）
 _IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp", ".dds", ".tga",
@@ -27,7 +34,7 @@ def _strip_image_extension(source):
     return source
 
 
-def _sanitize(base):
+def sanitize(base):
     """使えない文字を _ に置き換え、空になった名前に代替を返す。"""
     chars = []
     for char in base:
@@ -62,6 +69,27 @@ def check_output_name(name):
     return None
 
 
+def check_file_name(name):
+    """オクツリーとインダイレクトが書く、メッシュのファイル名を確かめる（gfile.c の 1 語の規則）。
+
+    問題があれば説明を返す。
+    """
+    if not name:
+        return "メッシュのファイル名が空です"
+    try:
+        data = name.encode("ascii")
+    except UnicodeEncodeError:
+        return f"メッシュのファイル名 {name!r} に ASCII 外の文字があります"
+    if len(data) > MAX_FILE_NAME_BYTES:
+        return f"メッシュのファイル名 {name!r} が {MAX_FILE_NAME_BYTES} バイトを超えます"
+    for char in _FILE_NAME_DELIMITERS:
+        if char in name:
+            return f"メッシュのファイル名 {name!r} に区切り文字が含まれます"
+    if name.startswith("#"):
+        return f"メッシュのファイル名 {name!r} が # で始まっています"
+    return None
+
+
 def assign_unique_output_names(primary_names, extension):
     """書き出す内容ごとの主画像名に、重複しない出力ファイル名を割り当てる。
 
@@ -74,7 +102,7 @@ def assign_unique_output_names(primary_names, extension):
     names = []
     extension_with_dot = "." + extension
     for primary in primary_names:
-        base = _sanitize(_strip_image_extension(primary))
+        base = sanitize(_strip_image_extension(primary))
         name = _compose(base, "", extension_with_dot, MAX_NAME_BYTES)
         serial = 0
         while name.lower() in used:
