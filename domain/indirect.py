@@ -19,16 +19,13 @@ FLAG_INDICES_RANGE = 1 << 5
 PARAM_FLAGS = (FLAG_SCALE | FLAG_ROTATION | FLAG_POSITION
                | FLAG_BOUNDING_SPHERE | FLAG_INDICES_RANGE)
 
-# Blender（右手系・Z が上）→ GSLIB（右手系・Y が上）の基底変換 (x, y, z) → (x, z, -y)。
-# 行列式 +1 の回転なので、ワールド行列は G · World · G⁻¹ で変換できる
-_BASE_MATRIX = ((1.0, 0.0, 0.0, 0.0),
+# coordinates.to_gslib と同じ基底変換 (x, y, z) → (-x, z, y)。
+# 行列式 +1 の回転なので、ワールド行列は G · World · G⁻¹ で変換できる（G は対称なので G⁻¹ = G）
+_BASE_MATRIX = ((-1.0, 0.0, 0.0, 0.0),
                 (0.0, 0.0, 1.0, 0.0),
-                (0.0, -1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0, 0.0),
                 (0.0, 0.0, 0.0, 1.0))
-_BASE_INVERSE = ((1.0, 0.0, 0.0, 0.0),
-                 (0.0, 0.0, -1.0, 0.0),
-                 (0.0, 1.0, 0.0, 0.0),
-                 (0.0, 0.0, 0.0, 1.0))
+_BASE_INVERSE = _BASE_MATRIX
 
 # 拡大率がこれより小さい軸があると、GSLIB が法線用の逆行列を作れない
 _MIN_SCALE = 1e-12

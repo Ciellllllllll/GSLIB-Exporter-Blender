@@ -1,6 +1,9 @@
 """Blender（右手系・Z が上）から GSLIB（右手系・Y が上）への座標変換。
 
-変換は GSLIB(x, y, z) = Blender(x, z, -y) の1か所だけに置く。
+向きは Blender の FBX を Unity に取り込んで元の Exporter で書き出したときと同じにする。
+ステージ（静的メッシュ・オクツリー・インダイレクト・補助ライト）は GSLIB(x, y, z) = Blender(-x, z, y)、
+キャラクター（スキンメッシュとスケルトン）は GSLIB(x, y, z) = Blender(x, z, -y)。
+どちらも行列式 +1 の回転で、互いに Y 軸まわりに 180 度違う。
 位置と接線はワールド行列そのもの、法線はワールド行列の逆転置で変換してから、
 この軸の入れ替えを適用する。
 """
@@ -9,7 +12,12 @@ DEGENERATE_LIMIT = 0.0005
 
 
 def to_gslib(x, y, z):
-    """1点を Blender 座標から GSLIB 座標へ変換する。"""
+    """1点を Blender 座標からステージの GSLIB 座標へ変換する（Blender の -Y が GSLIB の -Z）。"""
+    return (-x, z, y)
+
+
+def to_gslib_character(x, y, z):
+    """1点を Blender 座標からキャラクターの GSLIB 座標へ変換する（Blender の -Y が GSLIB の +Z）。"""
     return (x, z, -y)
 
 

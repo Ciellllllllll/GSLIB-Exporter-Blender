@@ -11,6 +11,7 @@ import math
 import bpy
 from mathutils import Matrix
 
+from ..domain import coordinates
 from ..domain import skeleton as skeleton_lib
 from . import scene_reader
 
@@ -22,7 +23,7 @@ class ExportError(Exception):
 # キーを TRS に分解して組み直したとき、元の行列とこの差を越えたらせん断として警告する
 SHEAR_LIMIT = 1e-4
 
-# Blender → GSLIB の基底変換 G（列ベクトル: (x, y, z) → (x, z, -y)）
+# coordinates.to_gslib_character と同じ基底変換 G（列ベクトル: (x, y, z) → (x, z, -y)）
 _GSLIB_BASIS = Matrix(((1.0, 0.0, 0.0, 0.0),
                        (0.0, 0.0, 1.0, 0.0),
                        (0.0, -1.0, 0.0, 0.0),
@@ -299,7 +300,8 @@ def _read_meshes_in_rest(armature, targets, texture_format, skin_key_of):
     armature.data.pose_position = "REST"
     bpy.context.view_layer.update()
     try:
-        return scene_reader.read(texture_format, objects=targets, skin_key_of=skin_key_of)
+        return scene_reader.read(texture_format, objects=targets, skin_key_of=skin_key_of,
+                                 to_gslib=coordinates.to_gslib_character)
     finally:
         armature.data.pose_position = saved_pose_position
         bpy.context.view_layer.update()

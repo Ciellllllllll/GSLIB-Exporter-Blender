@@ -30,13 +30,14 @@ class SceneData:
         self.warnings = warnings
 
 
-def read(texture_format, objects=None, skin_key_of=None):
+def read(texture_format, objects=None, skin_key_of=None, to_gslib=coordinates.to_gslib):
     """表示中の全メッシュを GSLIB 座標で集める。texture_format は 'DDS' か 'PNG'。
 
     objects で対象のメッシュを絞れる（無ければ表示中のメッシュ全部）。
     skin_key_of は (評価済みオブジェクト, 頂点数) を受け取り頂点ごとの
     （ウェイト, ボーン番号）のキー成分を返す関数で、スキンメッシュの書き出し
     で頂点の統合キーにウェイトとボーン番号を含めるときに渡す。
+    to_gslib は座標の変換（スキンメッシュは coordinates.to_gslib_character）。
     """
     if objects is None:
         objects = [mesh_object for mesh_object in bpy.context.view_layer.objects
@@ -64,7 +65,7 @@ def read(texture_format, objects=None, skin_key_of=None):
     vertices = []
     triangles = []
     for record in records:
-        _assemble(record, texture_format == "PNG", vertices, triangles)
+        _assemble(record, texture_format == "PNG", vertices, triangles, to_gslib=to_gslib)
 
     return SceneData(vertices, triangles, materials, images, num_tex_coords, warnings)
 
@@ -300,7 +301,8 @@ def _triangulated_copy(source_mesh):
     return copy_mesh
 
 
-def _assemble(record, flip_vertical, vertices, triangles, to_world=True, winding_flip=None):
+def _assemble(record, flip_vertical, vertices, triangles, to_world=True, winding_flip=None,
+              to_gslib=coordinates.to_gslib):
     """オブジェクト 1 つ分を GSLIB 座標にして、頂点を統合しながら並べる。
 
     to_world が真ならワールド変換してから GSLIB 座標にする（静的メッシュ）。
@@ -364,10 +366,10 @@ def _assemble(record, flip_vertical, vertices, triangles, to_world=True, winding
             triangle = [triangle[0], triangle[2], triangle[1]]
         corners = []
         for loop in triangle:
-            point = coordinates.to_gslib(*position_list[loop_vertex_list[loop]])
-            normal = coordinates.to_gslib(*normal_list[loop])
+            point = to_gslib(*position_list[loop_vertex_list[loop]])
+            normal = to_gslib(*normal_list[loop])
             if has_tangents:
-                tangent = coordinates.to_gslib(*tangent_list[loop])
+                tangent = to_gslib(*tangent_list[loop])
                 binormal = coordinates.binormal(normal, tangent, handedness_list[loop])
                 if _is_degenerate(tangent) or _is_degenerate(binormal):
                     tangent, binormal = coordinates.degenerate_frame(normal)
